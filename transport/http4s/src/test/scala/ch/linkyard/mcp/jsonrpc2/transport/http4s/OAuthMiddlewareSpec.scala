@@ -12,7 +12,7 @@ import org.scalatest.funspec.AnyFunSpec
 import org.scalatest.matchers.should.Matchers
 
 class OAuthMiddlewareSpec extends AnyFunSpec with Matchers:
-  private val metadataUrl = "http://mcp.example.com/.well-known/oauth-protected-resource"
+  private val metadataUrl = "http://mcp.example.com/.well-known/oauth-protected-resource/mcp"
   private val host = headers.Host("mcp.example.com")
 
   private def middleware(validate: String => IO[TokenValidation]) =
@@ -123,7 +123,7 @@ class OAuthMiddlewareSpec extends AnyFunSpec with Matchers:
     it("serves the protected resource metadata per RFC 9728") {
       val json = fetch(uri"/.well-known/oauth-protected-resource")
       val c = json.hcursor
-      c.get[String]("resource") shouldBe Right("http://mcp.example.com/")
+      c.get[String]("resource") shouldBe Right("http://mcp.example.com/mcp")
       c.get[List[String]]("authorization_servers") shouldBe Right(List("https://auth.example.com"))
       c.get[List[String]]("scopes_supported") shouldBe Right(List("files:read", "openid"))
       c.get[List[String]]("bearer_methods_supported") shouldBe Right(List("header"))
@@ -131,8 +131,48 @@ class OAuthMiddlewareSpec extends AnyFunSpec with Matchers:
       json.asObject.get.contains("supported_scopes") shouldBe false
     }
 
+    it("advertises the MCP server URL as the resource identifier") {
+      fetch(uri"/.well-known/oauth-protected-resource").hcursor.get[String]("resource") shouldBe
+        Right("http://mcp.example.com/mcp")
+      fetch(uri"/.well-known/oauth-protected-resource/mcp").hcursor.get[String]("resource") shouldBe
+        Right("http://mcp.example.com/mcp")
+    }
+
     it("serves the same document at the path suffixed URL") {
       fetch(uri"/.well-known/oauth-protected-resource/mcp") shouldBe fetch(uri"/.well-known/oauth-protected-resource")
+    }
+
+    it("inserts the MCP path into the well-known URL when the server is not at the origin") {
+      val sub = OAuthMiddleware(
+        name = "test-server",
+        authorizationServers = List(uri"https://auth.example.com"),
+        scopes = List("files:read", "openid"),
+        validateToken = validator(TokenValidation.Valid),
+        root = Root / "_api",
+      )
+      val rfcPath = uri"/.well-known/oauth-protected-resource/_api/mcp"
+      val res = run(sub.wellKnownRoutes, Request[IO](Method.GET, rfcPath).putHeaders(host))
+      res.status shouldBe Status.Ok
+      val json = res.as[Json].unsafeRunSync()
+      json.hcursor.get[String]("resource") shouldBe Right("http://mcp.example.com/_api/mcp")
+      run(sub.wellKnownRoutes, Request[IO](Method.GET, uri"/.well-known/oauth-protected-resource").putHeaders(host))
+        .as[Json].unsafeRunSync() shouldBe json
+    }
+
+    it("points resource_metadata at the RFC 9728 path-inserted URL") {
+      val sub = OAuthMiddleware(
+        name = "test-server",
+        authorizationServers = List(uri"https://auth.example.com"),
+        scopes = Nil,
+        validateToken = validator(TokenValidation.Valid),
+        root = Root / "_api",
+      )
+      val echoSub: HttpRoutes[IO] = HttpRoutes.of[IO] { case POST -> Root / "_api" / "mcp" => Ok("ok") }
+      val req = Request[IO](Method.POST, uri"/_api/mcp").putHeaders(host)
+      val res = run(sub.protectMcp(echoSub), req)
+      res.status shouldBe Status.Unauthorized
+      challenge(res).params.get("resource_metadata") shouldBe
+        Some("http://mcp.example.com/.well-known/oauth-protected-resource/_api/mcp")
     }
 
     it("serves the URL advertised in resource_metadata") {

@@ -80,9 +80,7 @@ class OAuthMiddleware(
         scopes = scopes,
       ))
     CORS.policy.withAllowOriginAll(HttpRoutes.of[IO] {
-      case req @ GET -> Root / ".well-known" / "oauth-protected-resource" =>
-        protectedResource(req)
-      case req @ GET -> Root / ".well-known" / "oauth-protected-resource" / "mcp" =>
+      case req @ GET -> path if isProtectedResourceMetadataPath(path) =>
         protectedResource(req)
     })
 
@@ -92,11 +90,24 @@ class OAuthMiddleware(
       uri.copy(scheme = root.scheme, authority = root.authority)
     case Some(value) => uri
 
-  private def audience(req: Request[IO]) = audienceOverride.getOrElse(req.serverRoot)
+  /** MCP endpoint path (`root / mcp`), e.g. `/mcp` or `/_api/mcp`. */
+  private def mcpResourcePath: Path = root / "mcp"
+
+  /** RFC 9728 §3.1: insert `/.well-known/oauth-protected-resource` between host and resource path. */
+  private def rfc9728MetadataPath: Path =
+    mcpResourcePath.segments.foldLeft(Root / ".well-known" / "oauth-protected-resource"): (acc, seg) =>
+      acc / seg.decoded()
+
+  private def isProtectedResourceMetadataPath(path: Path): Boolean =
+    val origin = Root / ".well-known" / "oauth-protected-resource"
+    path == origin || path == rfc9728MetadataPath || path == origin / "mcp"
+
+  private def audience(req: Request[IO]) =
+    audienceOverride.getOrElse(req.serverRoot.withPath(mcpResourcePath))
 
   // Must be a path served by wellKnownRoutes
   private def resourceMetadataUrl(req: Request[IO]): String =
-    (req.serverRoot / ".well-known" / "oauth-protected-resource").toString
+    req.serverRoot.withPath(rfc9728MetadataPath).toString
 
   private def challenge(req: Request[IO], params: List[(String, String)]): headers.`WWW-Authenticate` =
     headers.`WWW-Authenticate`(Challenge(

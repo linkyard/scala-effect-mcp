@@ -302,4 +302,4 @@ Behavior of `POST`:
 
 Resumable streams (`Last-Event-ID`) are not supported.
 
-`OAuthMiddleware(name, authorizationServers, scopes, validateToken, root, audienceOverride)` protects the `/mcp` route with bearer tokens and serves the protected resource metadata. `validateToken` returns a `TokenValidation`: `Valid`, `Invalid` (answered with 401) or `InsufficientScope(requiredScopes)` (answered with 403 and `error="insufficient_scope"`).
+`OAuthMiddleware(name, authorizationServers, scopes, validateToken, root, audienceOverride)` protects the `{root}/mcp` route with bearer tokens and serves OAuth 2.0 Protected Resource Metadata (RFC 9728). The `resource` identifier is `{origin}{root}/mcp` (or `audienceOverride`). Metadata is at `/.well-known/oauth-protected-resource{root}/mcp` (path insertion) and also at `/.well-known/oauth-protected-resource` and `/.well-known/oauth-protected-resource/mcp`. `WWW-Authenticate` `resource_metadata` points at the path-inserted URL. `validateToken` returns a `TokenValidation`: `Valid`, `Invalid` (answered with 401) or `InsufficientScope(requiredScopes)` (answered with 403 and `error="insufficient_scope"`).
